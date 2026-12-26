@@ -14,6 +14,7 @@ import com.abyss.plugin.phoneserver.runtime.aidl.ILinuxSession
 import com.abyss.plugin.phoneserver.runtime.aidl.IOutputSink
 import com.abyss.plugin.phoneserver.runtime.aidl.LinuxSessionBundleData
 import com.abyss.plugin.phoneserver.runtime.aidl.MountSpecData
+import com.abyss.plugin.phoneserver.runtime.aidl.ProcessStatusData
 import com.abyss.plugin.phoneserver.runtime.aidl.RuntimeInfoData
 import com.abyss.plugin.phoneserver.runtime.aidl.SessionGrantData
 import com.abyss.plugin.phoneserver.runtime.aidl.SessionSpecData
