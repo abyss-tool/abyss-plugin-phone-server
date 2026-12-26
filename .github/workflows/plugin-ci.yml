@@ -1,0 +1,120 @@
+name: Plugin CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch: {}
+
+# 最小权限（与主仓 / linux / virus-guard 插件仓同款纪律）：CI 只读仓库内容。
+permissions:
+  contents: read
+
+concurrency:
+  group: plugin-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    name: 插件清单门禁
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      # ── 同类缺陷防御（B-01，与插件中心 hub-ci 同款收敛）：门禁脚本先过
+      #    语法编译再跑业务校验 —— tools/*.py 的 NameError 级缺陷不再能
+      #    以「业务数据恰好合法」的形态溜进 main。
+      - name: Python syntax pre-check (py_compile all tools)
+        run: python3 -m py_compile tools/*.py
+
+      - name: Install pynacl (N-SEC-001 验签依赖)
+        run: pip install --quiet pynacl
+
+      - name: Validate plugin manifest & patch channel
+        run: |
+          chmod +x tools/validate_plugin.py
+          python3 tools/validate_plugin.py
+
+      # ── Abyss Substratum M0：扩展声明门禁（abyss-extension-v1）。规则与
+      #    abyss-plugin-linux / 插件中心的同名门禁逐条镜像 —— 本仓声明的是
+      #    TASK_STEP（service 槽位），坏声明在插件仓就拦下，不带到索引。
+      - name: Extension declarations gate (abyss-extension-v1)
+        run: |
+          python3 tools/extension_point_lint.py --self-test
+          python3 tools/extension_point_lint.py
+
+  build:
+    name: Gradle 构建 + 纯 JVM 单测（N-APP-001 FR-006）
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Gradle 8.14（与主壳整组对齐）
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.14'
+
+      # 签名材料经 secrets 注入（N-APP-001 FR-004：插件独立 keystore）；
+      # 缺失时 release 降级 unsigned —— 编译门禁照常，发布门禁由
+      # Release 步骤的指纹校验兜底（与主仓 ci.yml 同模式）。
+      - name: Assemble debug + release（unsigned 兜底）
+        run: gradle assembleDebug assembleRelease --stacktrace
+
+      - name: Run pure-JVM unit tests
+        run: gradle test --stacktrace
+
+      - name: Upload test report（失败可读）
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: plugin-test-report
+          path: '**/build/reports/tests/'
+          if-no-files-found: ignore
+
+      - name: Upload debug APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: phone-server-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
+  # ── PR 门禁:标题纪律 + diff 红线扫描(与主仓 pr-guard 同构)──────────
+  # 只扫 PR 新增行,存量代码零影响。规则:R1 死点击族(历史复发 4+ 次)/
+  # R2 渠道 URL 白名单(AGENTS.md 模块纪律 4)/ R3 SDK 整组红线
+  # (targetSdk=28 ADR-003 / minSdk=26 / compileSdk=36,勿单独升降)。
+  # 脚本 = tools/pr_guard.py(四仓同构副本,validate 任务的 py_compile
+  # 预检顺带覆盖其语法);本地同款可跑:
+  #   git diff --unified=0 main...HEAD | python3 tools/pr_guard.py --diff
+  pr-guard:
+    name: PR Guard (title + diff red-lines)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    if: github.event_name == 'pull_request'
+    steps:
+      - name: Checkout (full history for base diff)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: PR title + diff red-lines scan
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.sha }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: python3 tools/pr_guard.py --title "$PR_TITLE"

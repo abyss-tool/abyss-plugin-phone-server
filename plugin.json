@@ -1,0 +1,89 @@
+{
+  "id": "abyss-plugin-phone-server",
+  "name": "手机变服务器",
+  "version": "0.1.0",
+  "minHost": 2,
+  "minApp": "0.10.0",
+  "category": "network",
+  "summary": "把手机变成局域网服务器：Nginx / Python / Node.js / PHP / Busybox httpd / SSH 一键托管或自定义常驻命令，状态监控、端口监听检查、局域网地址与二维码、站点文件导入；依赖 Linux 插件提供的运行环境。",
+  "icon": "📡",
+  "permissions": [
+    "INTERNET",
+    "ACCESS_NETWORK_STATE",
+    "ACCESS_WIFI_STATE",
+    "FOREGROUND_SERVICE",
+    "WAKE_LOCK",
+    "POST_NOTIFICATIONS",
+    "RECEIVE_BOOT_COMPLETED"
+  ],
+  "depends": [
+    {
+      "pluginId": "abyss-plugin-linux",
+      "capability": "linux-runtime-v1",
+      "versionRange": ">=0.6.0 <2.0.0",
+      "optional": false,
+      "reason": "服务器进程以常驻进程方式运行在 Linux 运行环境里（需 0.6.0 起的常驻进程原语），由 Linux 插件统一提供运行环境并持有 Shizuku 授权。"
+    }
+  ],
+  "manifestVersion": 3,
+  "negotiation": "DEGRADE",
+  "extensions": [
+    {
+      "id": "abyss-plugin-phone-server.servers",
+      "type": "WORKSPACE_PANEL",
+      "provides": "servers",
+      "slot": "panel",
+      "version": "1.0.0",
+      "requiresFeatures": [
+        "EXEC"
+      ],
+      "requiresCapabilities": [
+        "linux-runtime-v1"
+      ],
+      "minHostApi": 3,
+      "rank": 40,
+      "title": "手机变服务器",
+      "iconKey": "phone_server",
+      "activity": "com.abyss.plugin.phoneserver.ui.MainActivity"
+    },
+    {
+      "id": "abyss-plugin-phone-server.ports",
+      "type": "PORT_FORWARDER",
+      "provides": "lan-ports",
+      "slot": "service",
+      "version": "1.0.0",
+      "requiresFeatures": [
+        "EXEC"
+      ],
+      "requiresCapabilities": [
+        "linux-runtime-v1"
+      ],
+      "minHostApi": 3,
+      "rank": 40,
+      "title": "局域网服务端口",
+      "activity": "com.abyss.plugin.phoneserver.ui.MainActivity"
+    },
+    {
+      "id": "abyss-plugin-phone-server.about",
+      "type": "SETTINGS_SECTION",
+      "provides": "about",
+      "slot": "settings",
+      "version": "1.0.0",
+      "requiresFeatures": [],
+      "requiresCapabilities": [],
+      "minHostApi": 3,
+      "rank": 90,
+      "title": "关于手机变服务器",
+      "activity": "com.abyss.plugin.phoneserver.ui.MainActivity"
+    }
+  ],
+  "packageName": "com.abyss.plugin.phoneserver",
+  "entry": "com.abyss.plugin.phoneserver.PhoneServerPlugin",
+  "repo": "abyss-tool/abyss-plugin-phone-server",
+  "patchChannel": "https://raw.githubusercontent.com/abyss-tool/abyss-plugin-phone-server/main/patches/index.json",
+  "roadmap": [
+    "v0.1 首版：六类内置服务器 + 自定义命令、常驻进程托管、状态监控与端口监听检查、局域网地址 / 二维码、站点文件导入、前台服务与开机自启",
+    "v0.2 HTTPS 反向代理（自签证书）、访问日志与简单统计、服务模板市场",
+    "v0.3 与应用构建器联动：构建产物一键上线"
+  ]
+}
