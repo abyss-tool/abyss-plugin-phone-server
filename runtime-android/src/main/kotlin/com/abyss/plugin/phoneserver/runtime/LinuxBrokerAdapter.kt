@@ -14,6 +14,7 @@ import com.abyss.plugin.phoneserver.runtime.aidl.ILinuxSession
 import com.abyss.plugin.phoneserver.runtime.aidl.IOutputSink
 import com.abyss.plugin.phoneserver.runtime.aidl.LinuxSessionBundleData
 import com.abyss.plugin.phoneserver.runtime.aidl.MountSpecData
+import com.abyss.plugin.phoneserver.runtime.aidl.ProcessStatusData
 import com.abyss.plugin.phoneserver.runtime.aidl.RuntimeInfoData
 import com.abyss.plugin.phoneserver.runtime.aidl.SessionGrantData
 import com.abyss.plugin.phoneserver.runtime.aidl.SessionSpecData
@@ -210,11 +211,8 @@ class LinuxBrokerAdapter(private val context: Context) : RuntimeBrokerPort {
             }
             return ExecOutcome(
                 exitCode = result.exitCode,
-                truncated = result.truncated,
                 durationMs = result.durationMs,
-                stage = result.stage,
-                stderrSummary = result.stderrSummary,
-                signal = result.signal,
+                truncated = result.truncated,
             )
         }
 
@@ -320,5 +318,5 @@ private fun ExecRequest.toData(): ExecCommandData = ExecCommandData(
     env = env,
     timeoutSec = timeoutSec,
     stage = stage,
-    workdirRelative = workdirRelative,
+    workdirRelative = "",
 )

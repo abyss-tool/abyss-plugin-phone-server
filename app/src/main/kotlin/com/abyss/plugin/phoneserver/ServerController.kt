@@ -2,7 +2,6 @@ package com.abyss.plugin.phoneserver
 
 import android.content.Context
 import android.content.SharedPreferences
-import android.net.NetworkInterface
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
@@ -20,6 +19,7 @@ import com.abyss.plugin.phoneserver.runtime.LinuxBrokerAdapter
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.Inet4Address
+import java.net.NetworkInterface
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean

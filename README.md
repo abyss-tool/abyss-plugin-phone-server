@@ -51,3 +51,27 @@ tools/                     门禁脚本（清单 / 扩展声明 / PR 红线）
 ```
 
 本仓不做本地编译验证：编译与单测以 GitHub Actions `Plugin CI` 为准。
+
+## 发布与签名材料
+
+本仓的两条发布流水线都依赖仓库 Actions secrets（GitHub 不允许经 API 读取或复制别的仓库的
+secret，所以新仓首次落地需要自行配置，或由持有材料的仓库代为产出首批产物）：
+
+| 用途 | Secrets | 说明 |
+| --- | --- | --- |
+| 补丁通道签名（N-SEC-001） | `RELEASE_SIGNING_KEY`（raw Ed25519 seed，base64 单行） | `Sign Patch Channel` 对 `patches/index.json` 补签；`Patch Release` 滚动补丁版本时强制 |
+| 插件 APK 签名 | `ABYSS_PLUGIN_KEYSTORE_B64` / `ABYSS_PLUGIN_KEYSTORE_PASSWORD` / `ABYSS_PLUGIN_KEY_ALIAS` / `ABYSS_PLUGIN_KEY_PASSWORD` | `Plugin Release` 构建签名 Release 包并发布 GitHub Release |
+
+配置入口：仓库 **Settings → Secrets and variables → Actions**。未配置时：`Sign Patch Channel`
+会给出 warning 并跳过（验签门禁 `Plugin CI` 仍然严格，没有有效签名不可能被合入），
+`Plugin Release` / `Patch Release` 直接失败（fail-closed）。
+
+首个版本（v0.1.0）的通道签名与签名 APK 由持有同一套材料的 `abyss-plugin-app-builder` 仓代为产出：
+
+- `Sign Patch Channel` → `repo = abyss-tool/abyss-plugin-phone-server`：产出 artifact `channel-signature`，
+  把其中的 `index.json.minisig` 提交到本仓 `patches/`；
+- `Plugin Release` → `repo = abyss-tool/abyss-plugin-phone-server`：产出 artifact `external-apk`
+  （签名包 + `SHA256SUMS` + 签名指纹），核对指纹后在本仓创建 `v<版本>` Release 并上传 APK。
+
+之后插件中心的 `Sync Index` 会自动把 Release 回填进 `plugins.json`（`apk.releaseTag` 必须等于
+`plugin.json` 的 `version`，否则 `apk` 置空、宿主显示「暂无发布」）。
