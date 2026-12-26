@@ -43,8 +43,14 @@ jobs:
           RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
         run: |
           if [ -z "$RELEASE_SIGNING_KEY" ]; then
-            echo "::error::缺少 RELEASE_SIGNING_KEY secret（raw Ed25519 seed base64 单行）"
-            exit 1
+            # 本仓尚未配置签名私钥：补签任务不报错中断（验签门禁 plugin-ci 仍然
+            # 严格把关 —— 没有有效签名的通道不可能被合入）。首签可由持有密钥的
+            # abyss-plugin-app-builder 仓「Sign Patch Channel → sign-external」
+            # 产出 artifact 后提交到本仓；或在本仓 Settings → Secrets 配置
+            # RELEASE_SIGNING_KEY（raw Ed25519 seed base64 单行）后重跑本任务。
+            echo "::warning::缺少 RELEASE_SIGNING_KEY secret，本任务跳过补签；通道签名由 plugin-ci 的验签门禁继续把关。"
+            echo "SIGNING_KEY_MISSING=1" >> "$GITHUB_ENV"
+            exit 0
           fi
           SIGNING_DIR="$RUNNER_TEMP/abyss-manifest-signing"
           mkdir -p "$SIGNING_DIR"
@@ -57,6 +63,7 @@ jobs:
           echo "PUBKEY_FILE=$SIGNING_DIR/pubkey.txt" >> "$GITHUB_ENV"
 
       - name: Sign channel (idempotent)
+        if: env.SIGNING_KEY_MISSING != '1'
         run: |
           if [ -f patches/index.json.minisig ] && python3 tools/minisign_py.py verify patches/index.json --pubkey-file "$PUBKEY_FILE"; then
             echo "[sign] 通道已有可验签名，跳过（幂等）"
@@ -68,6 +75,7 @@ jobs:
           python3 tools/validate_plugin.py
 
       - name: Commit signature
+        if: env.SIGNING_KEY_MISSING != '1'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"

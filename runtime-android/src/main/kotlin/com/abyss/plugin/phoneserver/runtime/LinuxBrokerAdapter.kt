@@ -210,11 +210,8 @@ class LinuxBrokerAdapter(private val context: Context) : RuntimeBrokerPort {
             }
             return ExecOutcome(
                 exitCode = result.exitCode,
-                truncated = result.truncated,
                 durationMs = result.durationMs,
-                stage = result.stage,
-                stderrSummary = result.stderrSummary,
-                signal = result.signal,
+                truncated = result.truncated,
             )
         }
 
@@ -320,5 +317,5 @@ private fun ExecRequest.toData(): ExecCommandData = ExecCommandData(
     env = env,
     timeoutSec = timeoutSec,
     stage = stage,
-    workdirRelative = workdirRelative,
+    workdirRelative = "",
 )
