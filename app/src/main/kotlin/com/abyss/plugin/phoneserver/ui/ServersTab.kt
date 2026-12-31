@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -161,7 +162,8 @@ private fun RuntimeBanner() {
             if (state is ServerController.RuntimeState.Checking) {
                 CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
             } else {
-                Icon(Icons.Filled.Check, contentDescription = null)
+                // 出错态用警告图标：此前无论成败都画对勾，红色卡片配对勾自相矛盾。
+                Icon(if (ok) Icons.Filled.Check else Icons.Filled.Warning, contentDescription = null)
             }
             Column(Modifier.weight(1f)) {
                 Text(title, style = MaterialTheme.typography.titleSmall)
