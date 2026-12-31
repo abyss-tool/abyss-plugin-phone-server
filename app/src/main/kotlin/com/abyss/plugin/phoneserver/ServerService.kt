@@ -21,13 +21,28 @@ class ServerService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // 先进前台再处理动作：经 startForegroundService 拉起后 5 秒内必须 startForeground，
+        // 否则系统直接 ANR / 崩溃（此前「全部停止」分支直接 return，跳过了这一步）。
+        runCatching { startForeground(NOTIFICATION_ID, buildNotification()) }
         if (intent?.action == ACTION_STOP_ALL) {
             ServerController.stopAll()
+            stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
         }
-        runCatching { startForeground(NOTIFICATION_ID, buildNotification()) }
         return START_STICKY
+    }
+
+    override fun onDestroy() {
+        ServerController.shutdown()
+        super.onDestroy()
+    }
+
+    /** 服务器数量变化后刷新常驻通知标题。 */
+    fun refreshNotification(context: Context?) {
+        context ?: return
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        runCatching { manager.notify(NOTIFICATION_ID, buildNotification()) }
     }
 
     private fun buildNotification(): Notification {
@@ -75,7 +90,8 @@ class ServerService : Service() {
 
         fun start(context: Context?) {
             context ?: return
-            runCatching { context.startService(Intent(context, ServerService::class.java)) }
+            // Android 8+ 后台启动服务会被拒并抛 IllegalStateException；前台服务不受此限。
+            runCatching { context.startForegroundService(Intent(context, ServerService::class.java)) }
         }
 
         fun stop(context: Context?) {

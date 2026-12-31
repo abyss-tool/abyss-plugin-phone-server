@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -55,7 +56,8 @@ enum class PanelTab(val index: Int, val label: String, val icon: ImageVector, va
 
     companion object {
         const val ACTION_EXTENSION_OPEN = "com.abyss.tools.plugin.action.EXTENSION_OPEN"
-        const val EXTRA_EXTENSION_ID = "com.abyss.tools.plugin.extension.EXTENSION_ID"
+        /** 与主壳 PluginContract.EXTRA_EXTENSION_ID 逐字一致（此前多写了一段 .extension，扩展点路由永远落到首页）。 */
+        const val EXTRA_EXTENSION_ID = "com.abyss.tools.plugin.EXTENSION_ID"
 
         fun fromIntent(intent: Intent?): Int {
             if (intent?.action != ACTION_EXTENSION_OPEN) return SERVERS.index
@@ -77,6 +79,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        requestNotificationPermission()
         ServerController.init(this)
         subscription = ServerController.subscribe { frame.intValue++ }
         initialTab.intValue = PanelTab.fromIntent(intent)
@@ -92,6 +95,13 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         initialTab.intValue = PanelTab.fromIntent(intent)
+    }
+
+    /** Android 13+ 通知权限：不请求则前台服务的常驻通知（含「全部停止」）对用户不可见。 */
+    private fun requestNotificationPermission() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return
+        runCatching { requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 7401) }
     }
 
     override fun onDestroy() {

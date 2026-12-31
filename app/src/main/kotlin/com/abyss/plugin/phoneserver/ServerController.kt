@@ -18,9 +18,11 @@ import com.abyss.plugin.phoneserver.runtime.SessionPort
 import com.abyss.plugin.phoneserver.runtime.LinuxBrokerAdapter
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
@@ -36,13 +38,17 @@ object ServerController {
 
     enum class Status { STARTING, RUNNING, EXITED, FAILED }
 
-    class Running(val spec: ServerSpec, val handle: String, val startedAt: Long) {
+    class Running(val spec: ServerSpec, val handle: String, val startedAt: Long, restartCount: Int = 0) {
         @Volatile var status: Status = Status.STARTING
         @Volatile var exitCode: Int = -1
         @Volatile var listening: Boolean = false
         @Volatile var message: String = ""
-        @Volatile var restarts: Int = 0
+        /** 已连续自动重启次数（跨重启累加；手动启动归零）。 */
+        @Volatile var restarts: Int = restartCount
         val log = LogRing()
+
+        /** 启动准备阶段的本地日志（装包 / 配置）；进程日志尾部到达后与它拼接，不被整体覆盖。 */
+        @Volatile var prepLog: String = ""
     }
 
     sealed interface RuntimeState {
@@ -119,6 +125,7 @@ object ServerController {
                 .also { prefs.edit().putString(KEY_SSH_PASSWORD, it).apply() }
             specs = decodeSpecs(prefs.getString(KEY_SPECS, null))
             broker = takeBroker(app)
+            SiteStore.attach(app)
         }
         refreshLanAddresses()
         refreshRuntime()
@@ -169,9 +176,10 @@ object ServerController {
             return
         }
         executor.execute {
-            val snapshot = runCatching { bridge?.snapshot() }.getOrNull()
+            var failure = "无法连接主壳的运行时中介"
+            val snapshot = runCatching { bridge?.snapshot() }.onFailure { failure = humanize(it) }.getOrNull()
             runtime = when {
-                snapshot == null -> RuntimeState.Unavailable("主壳中介暂不可用：请先打开一次主壳的插件中心，再回到这里重新检测")
+                snapshot == null -> RuntimeState.Unavailable("主壳中介暂不可用：$failure")
                 snapshot.probeBlocked -> RuntimeState.Unavailable("运行环境受系统限制（沙箱内无法运行且 Shizuku 未就绪）：请在「Linux 运行环境」面板完成 Shizuku 授权")
                 !snapshot.assetsReady -> RuntimeState.Unavailable("运行环境组件正在安装：请稍候，或在「Linux 运行环境」面板查看进度")
                 else -> RuntimeState.Ready(snapshot.pluginVersion)
@@ -258,8 +266,13 @@ object ServerController {
                 try {
                     grant = bridge.renewGrant(sessionId)
                 } catch (error: Exception) {
-                    onSessionLost("会话授权续签失败：${humanize(error)}")
-                    break
+                    // 单次续签失败不等于会话丢失（主壳可能正在忙）：手头令牌还没过期就下次再试，
+                    // 只有令牌已过期仍续不上才判定丢失 —— 此前一次失败就把所有服务标成「已退出」。
+                    val current = grant
+                    if (current == null || current.isExpired(System.currentTimeMillis())) {
+                        onSessionLost("会话授权续签失败：${humanize(error)}")
+                        break
+                    }
                 }
             }
         }
@@ -356,20 +369,22 @@ object ServerController {
         }
     }
 
-    private fun startInternal(spec: ServerSpec) {
+    private fun startInternal(spec: ServerSpec, restarts: Int = 0) {
         val (session, token) = session()
-        running[spec.id] = Running(spec, "", System.currentTimeMillis()).also { it.log.append("正在准备 ${spec.title}……\n") }
+        running[spec.id] = Running(spec, "", System.currentTimeMillis(), restarts).also { it.log.append("正在准备 ${spec.title}……\n") }
         notifyChanged()
         try {
             ensurePackages(spec, session, token)
             writeSiteFiles(spec, session, token)
+            SiteStore.syncToSession(session, token, spec.id) { line -> running[spec.id]?.log?.append(line) }
             ServerCatalog.prepareCommands(spec, sshPassword).forEach { command ->
                 execOrThrow(session, token, command, spec)
             }
             val handle = session.startProcess(ExecRequest(argv = ServerCatalog.argv(spec), stage = spec.id), token)
             val entry = running[spec.id] ?: return
-            val started = Running(spec, handle, System.currentTimeMillis())
-            started.log.append(entry.log.text())
+            val started = Running(spec, handle, System.currentTimeMillis(), restarts)
+            started.prepLog = entry.log.text()
+            started.log.append(entry.prepLog.ifBlank { entry.log.text() })
             running[spec.id] = started
             ServerService.start(appContext)
             applyWakeLock()
@@ -484,9 +499,22 @@ object ServerController {
                     break
                 }
                 try {
-                    val (session, token) = session()
-                    active.forEach { entry -> poll(entry, session, token) }
-                    if (ticks % 3 == 0) pollListening(session, token)
+                    // 所有运行时调用都经单线程执行器串行：此前监视线程直接 exec，与启动 / 停止
+                    // 抢同一个会话的串行 exec 槽位，撞上 E_CONCURRENT_LIMIT 就被误判成「会话丢失」。
+                    executor.submit {
+                        val (session, token) = session()
+                        active.forEach { entry -> poll(entry, session, token) }
+                        if (ticks % 3 == 0) pollListening(session, token)
+                    }.get()
+                } catch (error: ExecutionException) {
+                    val cause = error.cause
+                    if (cause?.message?.contains("E_CONCURRENT_LIMIT") == true) {
+                        // 瞬态碰撞：本轮跳过，下一轮再查。
+                    } else {
+                        onSessionLost("与运行环境的连接已断开：${humanize(cause ?: error)}")
+                        monitorRunning.set(false)
+                        break
+                    }
                 } catch (error: Exception) {
                     onSessionLost("与运行环境的连接已断开：${humanize(error)}")
                     monitorRunning.set(false)
@@ -505,7 +533,7 @@ object ServerController {
 
     private fun poll(entry: Running, session: SessionPort, token: GrantPolicy.GrantToken) {
         val status = session.getProcess(entry.handle, token) ?: return
-        entry.log.set(status.logTail)
+        entry.log.set(entry.prepLog + status.logTail)
         if (status.running) {
             entry.status = Status.RUNNING
             entry.listening = specListening(entry.spec)
@@ -516,15 +544,21 @@ object ServerController {
             entry.message = "进程已退出（退出码 ${status.exitCode}）"
             // 自动重启（有界）：崩溃后最多连续重启 MAX_RESTARTS 次，避免无限拉起。
             if (entry.restarts < MAX_RESTARTS && entry.spec.autoStart) {
-                entry.restarts++
                 running.remove(entry.spec.id)
-                runCatching { startInternal(entry.spec) }
+                runCatching { startInternal(entry.spec, entry.restarts + 1) }
+                    .onFailure { postMessage("自动重启 ${entry.spec.title} 失败：${humanize(it)}") }
             }
         }
         notifyChanged()
     }
 
     private fun specListening(spec: ServerSpec): Boolean = spec.port in listeningPorts
+
+    /** 立即刷新监听端口（网络页「刷新」用；此前该按钮调的是运行环境检测）。 */
+    fun refreshListening() = launch {
+        val (session, token) = session()
+        pollListening(session, token)
+    }
 
     private fun pollListening(session: SessionPort, token: GrantPolicy.GrantToken) {
         val ports = mutableSetOf<Int>()
@@ -537,42 +571,48 @@ object ServerController {
     }
 
     // ── 站点文件 ───────────────────────────────────────────────────────
+    //
+    // 站点文件持久化在本插件私有目录（filesDir/www）：会话工作区由 Linux 插件按会话分配并在
+    // 会话结束时回收，此前导入的文件随之消失。现在导入 / 删除直接落在本地目录，每次启动
+    // 服务器前把本地目录同步进会话工作区；服务器运行中导入的文件同时写入会话，刷新即见。
 
-    fun refreshSiteFiles() = launch {
-        val (session, token) = session()
-        val text = StringBuilder()
-        val outcome = session.exec(
-            ExecRequest(argv = listOf("/bin/ls", "-1Ap", "--color=never", ServerCatalog.DEFAULT_WEB_ROOT), timeoutSec = 30, stage = "files"),
-            token,
-            OutputSink { chunk, _ -> text.append(String(chunk, Charsets.UTF_8)) },
-        )
-        siteFiles = if (outcome.succeeded) {
-            text.lines().filter { it.isNotBlank() }.map { SiteFile(it.removeSuffix("/"), it.endsWith("/")) }
-        } else {
-            emptyList()
-        }
+    fun refreshSiteFiles() {
+        siteFiles = SiteStore.list()
+        notifyChanged()
     }
 
     fun importSiteFiles(items: List<Pair<String, ByteArray>>) = launch {
-        val (session, token) = session()
         var written = 0
         items.forEach { (name, bytes) ->
-            val target = "${ServerCatalog.DEFAULT_WEB_ROOT}/${sanitizeName(name)}"
-            session.writeFile(target, bytes, token)
+            SiteStore.write(sanitizeName(name), bytes)
             written++
         }
         postMessage("已导入 $written 个文件到站点目录 www")
-        refreshSiteFiles()
+        siteFiles = SiteStore.list()
+        // 有服务器在跑：同步写入当前会话，浏览器刷新即可见。
+        val current = binding
+        if (written > 0 && current != null && running.values.any { it.status == Status.RUNNING }) {
+            items.forEach { (name, bytes) ->
+                runCatching { current.session.writeFile("${ServerCatalog.DEFAULT_WEB_ROOT}/${sanitizeName(name)}", bytes, freshGrant(current, broker ?: return@launch)) }
+            }
+        }
+        notifyChanged()
     }
 
     fun deleteSiteFile(name: String) = launch {
-        val (session, token) = session()
-        session.exec(
-            ExecRequest(argv = listOf("/bin/rm", "-rf", "--", "${ServerCatalog.DEFAULT_WEB_ROOT}/${sanitizeName(name)}"), timeoutSec = 30, stage = "files"),
-            token,
-            OutputSink { _, _ -> },
-        )
-        refreshSiteFiles()
+        SiteStore.delete(sanitizeName(name))
+        val current = binding
+        if (current != null) {
+            runCatching {
+                current.session.exec(
+                    ExecRequest(argv = listOf("/bin/rm", "-rf", "--", "${ServerCatalog.DEFAULT_WEB_ROOT}/${sanitizeName(name)}"), timeoutSec = 30, stage = "files"),
+                    freshGrant(current, broker ?: return@launch),
+                    OutputSink { _, _ -> },
+                )
+            }
+        }
+        siteFiles = SiteStore.list()
+        notifyChanged()
     }
 
     private fun sanitizeName(name: String): String =
@@ -612,6 +652,66 @@ object ServerController {
     /** 全部停止并释放会话（面板退出时调用）。 */
     fun shutdown() {
         running.keys.toList().forEach { id -> executor.execute { stopInternal(id) } }
+    }
+
+    /**
+     * 本地站点目录（filesDir/www）。会话工作区随会话回收，这里是文件真正的家。
+     * 同步进会话时逐文件经 writeFile 写入，单文件超过 [MAX_SYNC_BYTES] 的跳过并记一行日志。
+     */
+    object SiteStore {
+        private const val MAX_SYNC_BYTES = 32L * 1024 * 1024
+        private var root: File? = null
+
+        private fun dir(app: Context): File = root ?: File(app.filesDir, ServerCatalog.DEFAULT_WEB_ROOT.substringAfterLast('/'))
+            .also { it.mkdirs(); root = it }
+
+        fun list(): List<SiteFile> {
+            val base = root ?: return emptyList()
+            return base.walkTopDown()
+                .filter { it != base }
+                .map { SiteFile(it.relativeTo(base).invariantPath(), it.isDirectory) }
+                .sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() }))
+                .toList()
+        }
+
+        fun write(relative: String, bytes: ByteArray) {
+            val base = root ?: return
+            val target = File(base, relative)
+            // 只允许落在 www 内（拒绝 .. 穿越）
+            if (!target.canonicalPath.startsWith(base.canonicalPath + File.separator)) return
+            target.parentFile?.mkdirs()
+            target.writeBytes(bytes)
+        }
+
+        fun delete(relative: String) {
+            val base = root ?: return
+            val target = File(base, relative)
+            if (!target.canonicalPath.startsWith(base.canonicalPath + File.separator)) return
+            target.deleteRecursively()
+        }
+
+        /** 把本地 www 全量同步进会话工作区（覆盖同名文件，不删除会话里多出来的文件）。 */
+        fun syncToSession(session: SessionPort, token: GrantPolicy.GrantToken, stage: String, log: (String) -> Unit) {
+            val base = root ?: return
+            val prefix = ServerCatalog.DEFAULT_WEB_ROOT.trimEnd('/')
+            var synced = 0
+            base.walkTopDown().filter { it.isFile && it != base }.forEach { file ->
+                val relative = file.relativeTo(base).invariantPath()
+                if (file.length() > MAX_SYNC_BYTES) {
+                    log("跳过过大文件 $relative（超过 32MB）\n")
+                    return@forEach
+                }
+                session.writeFile("$prefix/$relative", file.readBytes(), token)
+                synced++
+            }
+            if (synced > 0) log("已同步 $synced 个站点文件\n")
+        }
+
+        fun attach(app: Context) {
+            dir(app)
+        }
+
+        private fun File.invariantPath(): String = path.replace(File.separatorChar, '/')
     }
 
     /** 有界日志环（每个服务只保留最近 8KB）。 */

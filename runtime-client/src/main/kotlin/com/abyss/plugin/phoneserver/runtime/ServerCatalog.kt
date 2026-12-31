@@ -208,7 +208,9 @@ object ServerCatalog {
           '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.svg': 'image/svg+xml', '.ico': 'image/x-icon',
           '.txt': 'text/plain; charset=utf-8', '.pdf': 'application/pdf', '.mp4': 'video/mp4', '.mp3': 'audio/mpeg', '.woff2': 'font/woff2' };
         http.createServer((req, res) => {
-          let urlPath = decodeURIComponent(req.url.split('?')[0]);
+          let urlPath;
+          try { urlPath = decodeURIComponent(req.url.split('?')[0]); }
+          catch (e) { res.writeHead(400); return res.end('Bad request'); }
           let file = path.join(root, urlPath);
           if (!file.startsWith(root)) { res.writeHead(403); return res.end('Forbidden'); }
           fs.stat(file, (err, st) => {
@@ -216,7 +218,12 @@ object ServerCatalog {
             if (st.isDirectory()) {
               if (!urlPath.endsWith('/')) { res.writeHead(302, { Location: urlPath + '/' }); return res.end(); }
               const index = path.join(file, 'index.html');
-              if (fs.existsSync(index)) { file = index; } else {
+              if (fs.existsSync(index)) {
+                // 切到 index.html 后必须重新 stat：此前 Content-Length 用的是目录的大小，
+                // 浏览器会一直等待或截断。
+                st = fs.statSync(index);
+                file = index;
+              } else {
                 fs.readdir(file, (e, names) => {
                   if (e) { res.writeHead(500); return res.end('Error'); }
                   const items = names.map(n => '<li><a href="' + encodeURIComponent(n) + (fs.statSync(path.join(file, n)).isDirectory() ? '/' : '') + '">' + n + '</a></li>').join('');

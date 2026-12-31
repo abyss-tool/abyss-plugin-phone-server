@@ -110,7 +110,7 @@ internal fun NetworkTab() {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                         Text("监听端口", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                        TextButton(onClick = { ServerController.refreshRuntime() }) { Text("刷新") }
+                        TextButton(onClick = { ServerController.refreshListening() }) { Text("刷新") }
                     }
                     Text(
                         text = if (ServerController.listeningPorts.isEmpty()) "当前没有监听中的端口" else ServerController.listeningPorts.sorted().joinToString("  ") { "$it" },

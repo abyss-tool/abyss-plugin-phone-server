@@ -8,9 +8,10 @@ import android.content.Intent
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         if (intent?.action != Intent.ACTION_BOOT_COMPLETED) return
-        if (!ServerController.autoBoot) return
         val app = context.applicationContext
+        // 先加载偏好再判断：此前在 init() 之前读 autoBoot，读到的永远是默认值 false，开机自启从未生效。
         ServerController.init(app)
+        if (!ServerController.autoBoot) return
         if (ServerController.specs.none { it.autoStart }) return
         ServerService.start(app)
         ServerController.startAutoStart()
