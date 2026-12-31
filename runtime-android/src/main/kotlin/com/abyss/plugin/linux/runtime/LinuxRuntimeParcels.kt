@@ -1,12 +1,15 @@
-package com.abyss.plugin.phoneserver.runtime.aidl
+package com.abyss.plugin.linux.runtime
 
 import android.os.ParcelFileDescriptor
 import android.os.Parcelable
 import kotlinx.parcelize.Parcelize
 
 /**
- * 主壳 Linux 能力中介契约的 Parcelable 数据类（客户端侧副本 —— 逐字镜像主壳
- * core/linux-runtime 的 LinuxRuntimeParcels.kt；单一事实源在主壳侧）。
+ * Linux 运行时契约的 Parcelable 数据类（消费方侧副本 —— 逐字镜像 Linux 插件
+ * runtime-api 与主壳 core/linux-runtime 的 LinuxRuntimeParcels.kt；单一事实源在插件侧）。
+ *
+ * 包名必须是 com.abyss.plugin.linux.runtime：Binder 按 Parcelable 的全限定类名反序列化，
+ * 改名复制会让插件 / 宿主写出的对象在消费方无法还原。
  *
  * 纪律：只作契约载体，不含任何引擎字符串；字段与主壳侧保持一致，修改须与主壳同步。
  */
@@ -122,12 +125,7 @@ data class PtyHandleData(
     val masterPfd: ParcelFileDescriptor? = null,
 ) : Parcelable
 
-@Parcelize
-data class LinuxSessionBundleData(
-    val sessionId: String,
-    val session: android.os.IBinder,
-    val grant: SessionGrantData,
-) : Parcelable
+
 
 /** v0.6 增补（镜像 Linux 插件）：常驻服务进程状态。 */
 @Parcelize
